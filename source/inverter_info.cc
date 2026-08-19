@@ -1,6 +1,6 @@
 #include "inverter_info.h"
 #include "quda_info.h"
-#include "util_quda.h"
+#include "quda.h"
 #include "utils.h"
 #include "layout_info.h"
 #include "verbosity_info.h"
@@ -215,10 +215,9 @@ void InverterInfo::setQudaInvertParam_cgne(QudaInvertParam& invParam) const
  invParam.cpu_prec = QudaInfo::get_cpu_prec();
  invParam.cuda_prec = QudaInfo::get_cuda_prec();
  invParam.solution_type = QUDA_MAT_SOLUTION;
-// invParam.solve_type = QUDA_NORMERR_PC_SOLVE;
- invParam.solve_type = QUDA_DIRECT_PC_SOLVE;
+ invParam.solve_type = QUDA_NORMOP_PC_SOLVE;
  invParam.matpc_type = QUDA_MATPC_EVEN_EVEN;      //  how to use checkerboard Dirac op
- invParam.inv_type = QUDA_CGNE_INVERTER;
+ invParam.inv_type = QUDA_CG_INVERTER;
  int ivalindex=0;
  int rvalindex=0;
  invParam.tol = xmlputQLReal("Tolerance",rvalues,rvalindex);    

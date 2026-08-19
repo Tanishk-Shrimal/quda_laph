@@ -3,7 +3,7 @@
 #include "field_ops.h"
 #include "host_global.h"
 #include "stop_watch.h"
-
+#include "hdf5_laph_writer.h"
 #if defined(USE_GSL_CBLAS)
 #include "gsl_cblas.h"
 #elif defined(USE_OPENBLAS)
@@ -314,18 +314,101 @@ void QuarkSmearingHandler::computeLaphEigenvectors(
     // fire up the data handler and output to file(s) if requested
 
  iotimer.reset();iotimer.start();
- if (!smearedQuarkFileStub.empty()){
+if (!smearedQuarkFileStub.empty()) {
+
     printLaph("Outputting results to file as requested");
+
     FileListInfo writeFiles(smearedQuarkFileStub+"_level",0,nEigvecs-1);
     DataPutHandlerMF<QuarkSmearingHandler,LevelKey,LevelKey,
-          LattField> DHput(*this,writeFiles,"Laph--SmearedQuarkLevelFile",
-                           "LaphEigenvectors",true,false);
-//                          striping_factor,striping_unit);
-    for (int k=0;k<nEigvecs;k++){
-       DHput.open(LevelKey(k)); // open file, write header
-       DHput.putData(LevelKey(k),laphEigvecs[k]);
-       DHput.close();     // finalize current file
-       printLaph(make_str("Level ",k," with max ",nEigvecs-1," done"));} }
+          LattField> DHput(*this, writeFiles,
+                           "Laph--SmearedQuarkLevelFile",
+                           "LaphEigenvectors", true, false);
+// ---- lattice geometry (GLOBAL) ----
+const std::vector<int>& Nloc  = LayoutInfo::getRankLattExtents();
+const std::vector<int>& Npart = LayoutInfo::getCommNumPartitions();
+
+// Convention everywhere in quda_laph: (x,y,z,t)
+const int Nx = Nloc[0] * Npart[0];
+const int Ny = Nloc[1] * Npart[1];
+const int Nz = Nloc[2] * Npart[2];
+const int Nt = Nloc[3] * Npart[3];
+
+// color dimension
+const int Nc = FieldNcolor;  // = 3
+    // ---- HDF5 writer: create ONCE ----
+    std::unique_ptr<LaphHDF5Writer> h5writer;
+    if (isPrimaryRank()) {
+        h5writer.reset(
+            new LaphHDF5Writer(
+                smearedQuarkFileStub + ".h5",
+                Nt, Nz, Ny, Nx, Nc
+            )
+        );
+    }
+
+    // ---- Loop over eigenvectors ----
+    for (int k = 0; k < nEigvecs; ++k) {
+
+        // Existing IOMap output
+        DHput.open(LevelKey(k));
+        DHput.putData(LevelKey(k), laphEigvecs[k]);
+        DHput.close();
+
+        // ---- HDF5 output (rank 0 only) ----
+	std::vector<std::complex<double>> buffer;
+	if (isPrimaryRank()) {
+	    buffer.resize(Nt * Nz * Ny * Nx * Nc);
+	}
+
+	std::vector<int> coord(4);
+	size_t idx = 0;
+
+	for (int t = 0; t < Nt; ++t)
+	for (int z = 0; z < Nz; ++z)
+	for (int y = 0; y < Ny; ++y)
+	for (int x = 0; x < Nx; ++x) {
+
+	    coord[0] = x;
+	    coord[1] = y;
+	    coord[2] = z;
+	    coord[3] = t;
+
+	    // ALL ranks must call this
+	    auto site = laphEigvecs[k].getSiteData(coord);
+
+	    // Only rank 0 consumes the data
+	    if (isPrimaryRank()) {
+		const std::complex<double>* c =
+		    reinterpret_cast<const std::complex<double>*>(site.data());
+
+		for (int cidx = 0; cidx < Nc; ++cidx) {
+		    buffer[idx++] = c[cidx];
+		}
+	    }
+	}
+
+	// Only rank 0 writes HDF5
+	if (isPrimaryRank()) {
+	    h5writer->write_level(k, buffer.data());
+	}
+
+
+        printLaph(make_str("Level ", k, " with max ", nEigvecs-1, " done"));
+    }
+}
+
+// if (!smearedQuarkFileStub.empty()){
+//    printLaph("Outputting results to file as requested");
+//    FileListInfo writeFiles(smearedQuarkFileStub+"_level",0,nEigvecs-1);
+//    DataPutHandlerMF<QuarkSmearingHandler,LevelKey,LevelKey,
+//          LattField> DHput(*this,writeFiles,"Laph--SmearedQuarkLevelFile",
+//                           "LaphEigenvectors",true,false);
+////                          striping_factor,striping_unit);
+//    for (int k=0;k<nEigvecs;k++){
+//       DHput.open(LevelKey(k)); // open file, write header
+//       DHput.putData(LevelKey(k),laphEigvecs[k]);
+//       DHput.close();     // finalize current file
+//       printLaph(make_str("Level ",k," with max ",nEigvecs-1," done"));} }
 
  gHandler.clearData();  // clear smeared gauge time slices
  iotimer.stop();

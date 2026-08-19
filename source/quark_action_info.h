@@ -22,6 +22,8 @@ namespace LaphEnv {
 // *       <Flavor> ud </Flavor>  (or "s", or "c")                    *
 // *       <Mass> 0.321 </Mass> (or <Kappa>..</Kappa>)                *
 // *       <Anisotropy> 3.5 </Anisotropy> (default 1)                 *
+// *       <xi_0>2.5</xi_0> and <nu>1.2</nu> (optional)                *
+// *       <r_s>1.0</r_s> and <r_t>1.0</r_t> (optional)                *
 // *       <clovCoeffSS>2.0668577</clovCoeffSS>                       *
 // *       <clovCoeffST>2.0668577</clovCoeffST>                       *
 // *         or just <clovCoeff>..</clovCoeff> is isotropic           *
@@ -54,10 +56,14 @@ class QuarkActionInfo
     ~QuarkActionInfo() {}
     
     std::string getName() const {return svalues[0];}
+
+    bool isNRQCD() const {return svalues[0]=="NRQCD";}
     
     bool isFermionTimeBCAntiPeriodic() const {return ivalues[1]==0;}
     
     double getSolutionRescaleFactor() const {return rvalues[0];}
+
+    double getAnisotropy() const {return rvalues.size() > 3 ? rvalues[3] : 1.0;}
 
     void checkEqual(const QuarkActionInfo& rhs) const;
 
@@ -71,14 +77,22 @@ class QuarkActionInfo
     
     const std::vector<double>& getRValues() const {return rvalues;}
 
+    const std::vector<int>& getIValues() const {return ivalues;}
+
 
   private:
 
     void set_info_wilson_clover(XMLHandler& xmlr);
 
+    void set_info_nrqcd(XMLHandler& xmlr);
+
     void output_wilson_clover(XMLHandler& xmlout) const;
+
+    void output_nrqcd(XMLHandler& xmlout) const;
  
     void setQudaInvertParam_wilson_clover(QudaInvertParam& invParam) const;
+
+    void setQudaInvertParam_nrqcd(QudaInvertParam& invParam) const;
 
 };
 

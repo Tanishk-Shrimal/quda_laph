@@ -1,3 +1,4 @@
+#include "quda_compat.h"
 #ifndef VERBOSITY_INFO_H
 #define VERBOSITY_INFO_H
 

@@ -1,6 +1,7 @@
 #include "tasks.h"
 #include "perambulator_handler.h"
 #include "stop_watch.h"
+#include <memory>
 
 using namespace std;
 
@@ -110,10 +111,14 @@ void doLaphQuarkPerambulators(XMLHandler& xmltask)
  xmlreadif(xmlr,"SmearedQuarkFileStub",smeared_quark_filestub,"LAPH_QUARK_PERAMBULATORS");
  QuarkActionInfo quark(xmlr);
  FileListInfo files(xmlr);
- InverterInfo invinfo(xmlr);
+ std::unique_ptr<InverterInfo> invinfo;
+ if (!quark.isNRQCD()){
+    invinfo.reset(new InverterInfo(xmlr));}
  bool upper_spin_only=false;
  if (xml_tag_count(xmlr,"UpperSpinComponentsOnly")>0){
     upper_spin_only=true;}
+ if ((quark.isNRQCD())&&(!upper_spin_only)){
+    errorLaph("NRQCD perambulators require <UpperSpinComponentsOnly/>");}
  bool extra_soln_check=false;
  if (xml_tag_count(xmlr,"ExtraSolutionChecks")>0){
     extra_soln_check=true;}
@@ -127,6 +132,8 @@ void doLaphQuarkPerambulators(XMLHandler& xmltask)
  bool report_gflops=false;
  if (xml_tag_count(xmltask,"ReportGflops")>0){
     report_gflops=true;}
+ string output_format = "BOTH";
+ xmlreadif(xmlr, "OutputFormat", output_format, "LAPH_QUARK_PERAMBULATORS");
  PerambulatorHandler::Mode mode=PerambulatorHandler::Compute;
 
  printLaph("\n");
@@ -142,7 +149,10 @@ void doLaphQuarkPerambulators(XMLHandler& xmltask)
  if (!smeared_quark_filestub.empty()){
     printLaph(make_strf("SmearedQuarkFileStub: %s",smeared_quark_filestub));}
  printLaph(make_str("\nQuarkAction:\n",quark.output()));
- printLaph(make_str("\nInverter Info:\n",invinfo.output()));
+ if (invinfo){
+    printLaph(make_str("\nInverter Info:\n",invinfo->output()));}
+ else{
+    printLaph("\nInverter Info: not used for NRQCD initial-value evolution");}
  if (upper_spin_only){
     printLaph("Only upper spin components used");}
  else{
@@ -161,8 +171,11 @@ void doLaphQuarkPerambulators(XMLHandler& xmltask)
 
      // set the inverter info
 
- Q.setInverter(invinfo);
- printLaph("Inverter initialized in PerambulatorHandler");
+ if (invinfo){
+    Q.setInverter(*invinfo);
+    printLaph("Inverter initialized in PerambulatorHandler");}
+ else{
+    printLaph("No inverter initialized for NRQCD");}
  Q.outputSuffixMap();
 
      // now do the computations!

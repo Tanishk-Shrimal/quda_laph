@@ -231,6 +231,7 @@ class PerambulatorHandler
    const InverterInfo *invertPtr;
    uint Nspin;
    Mode mode;
+   std::string output_format = "BOTH";
    void* preconditioner;
 
        // structure containing the computations to perform
@@ -351,7 +352,6 @@ class PerambulatorHandler
    
    void doChecks(const std::string& logfilestub, bool verbose_output=true);
    
-
  private:
 
 
@@ -397,6 +397,11 @@ class PerambulatorHandler
                                bool extra_soln_check, bool report_gflops, 
                                double& makesrc_time, double& inv_time,
                                double& evproj_time, double& write_time);
+
+   void computePerambulatorsNRQCD(int src_time, const std::set<int>& src_evindices,
+                                  const std::vector<void*>& evList, bool print_coeffs,
+                                  double& makesrc_time, double& evol_time,
+                                  double& evproj_time, double& write_time);
 
           // Makes the source in the Dirac-Pauli basis.  The source is
 	  // gamma_4 times the usual source since we use the chi = psi-bar gamma_4

@@ -1,60 +1,34 @@
 #ifndef STOP_WATCH_H
 #define STOP_WATCH_H
 
-#include "timer.h"
+#include <chrono>
 
 namespace LaphEnv {
 
-// ***********************************************************************
-// *                                                                     *
-// *   Objects of this class can be used for getting timings on the      *
-// *   host.  Typical usage is                                           *
-// *                                                                     *
-// *      StopWatch rolex;                                               *
-// *      rolex.start();   // starts the timer                           *
-// *      ....do something...                                            *
-// *      rolex.stop();   // halts the timer                             *
-// *      cout << "total time is "<<rolex.getTimeInSeconds()<<endl;      *
-// *                                                                     *
-// *   The member "getTimeInSeconds()" returns the total accumulated     *
-// *   time.  You can call a "stop", then a subsequent "start", and      *
-// *   the time will be accumulated.  Use "reset" to set the timer       *
-// *   back to zero.  "getLastIntervalInSeconds()" returns the           *
-// *   time reported between the last start and stop.  Attempting        *
-// *   to reset a running timer results in a fatal execution error.      *
-// *                                                                     *
-// ***********************************************************************
-
-
 class StopWatch
 {
+private:
+    std::chrono::high_resolution_clock::time_point m_start_point;
+    double m_total_time = 0.0;
+    double m_last_interval = 0.0;
+    bool m_running = false;
 
-    quda::Timer<false> m_timer;
-    
-    StopWatch(const StopWatch &intimer) = delete;    // no copy constructor
-    
+    StopWatch(const StopWatch &intimer) = delete;
     StopWatch& operator=(const StopWatch &in) = delete;
 
- public:
- 
-    StopWatch() {}
-    
+public:
+    StopWatch() : m_total_time(0.0), m_last_interval(0.0), m_running(false) {}
     ~StopWatch() {}
- 
-    void start();  // warning if running
-    
-    void stop();   // warning if stopped
-    
-    void reset();  // error if running (must be stopped)
-    
-    double getTimeInSeconds() const;   // error if running (must be stopped)
-    
-    double getLastIntervalInSeconds() const; // ok if running
-    
-    bool isRunning() const;
 
+    void start();
+    void stop();
+    void reset();
+
+    double getTimeInSeconds() const;
+    double getLastIntervalInSeconds() const;
+    bool isRunning() const;
 };
 
-// **********************************************************************
-}
-#endif
+} // namespace LaphEnv
+
+#endif // STOP_WATCH_H

@@ -9,7 +9,7 @@
 #endif
 
 using namespace std;
-using namespace quda;
+// using namespace quda;
 
 namespace LaphEnv {
 

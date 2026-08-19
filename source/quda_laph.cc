@@ -219,13 +219,15 @@ std::unique_ptr<QuarkSmearingInfo> HostGlobal::theQuarkSmearingInfoPtr;
 
 int main(int argc, char** argv)
 {
+#ifdef ARCH_PARALLEL
+ MPI_Init(&argc,&argv);
+#endif
    // parse the command line options -i and -npartitions 
  vector<int> npartitions;
  string inputxmlfile;
  parse_args(&argc,&argv,npartitions,inputxmlfile);
 
 #ifdef ARCH_PARALLEL
- MPI_Init(&argc,&argv);
  int rank;
  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
  if ((int(npartitions.size())!=LayoutInfo::Ndim)||(inputxmlfile.empty())){

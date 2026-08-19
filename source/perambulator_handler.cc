@@ -2,7 +2,8 @@
 #include "multi_compare.h"
 #include "stop_watch.h"
 #include "field_ops.h"
-
+#include "nrqcd_evolver.h"
+#include "hdf5_perambulator_writer.h"
 #if defined(USE_GSL_CBLAS)
 #include "gsl_cblas.h"
 #elif defined(USE_OPENBLAS)
@@ -158,7 +159,9 @@ void PerambulatorHandler::set_info(const GaugeConfigurationInfo& gaugeinfo,
 
  if (mode==Compute){
     connectGaugeConfigurationHandler();
-    connectQuarkSmearingHandler(smeared_quark_filestub);}
+    connectQuarkSmearingHandler(smeared_quark_filestub);
+    if (qactionPtr->isNRQCD()){
+       qactionPtr->setQudaInvertParam(quda_inv_param);}}
 }
 
 
@@ -567,9 +570,11 @@ bool PerambulatorHandler::setUpPreconditioning(QudaInvertParam& invParam)
 
 void PerambulatorHandler::computePerambulators(bool extra_soln_check, bool print_coeffs, bool report_gflops)
 {
- if ((!isInfoSet())||(invertPtr==0)||(mode!=Compute)){
+ if ((!isInfoSet())||(mode!=Compute)||((!qactionPtr->isNRQCD())&&(invertPtr==0))){
     errorLaph(make_str("cannot computePerambulators in PerambulatorHandler until info ",
               "and inverter set and in compute mode"));}
+ if ((qactionPtr->isNRQCD())&&(Nspin!=2)){
+    errorLaph("NRQCD perambulator computation requires UpperSpinComponentsOnly/Nspin=2");}
  StopWatch totaltime; totaltime.start();
 
      // check temporal boundary conditions in InverterInfo and GaugeConfigurationInfo
@@ -579,22 +584,26 @@ void PerambulatorHandler::computePerambulators(bool extra_soln_check, bool print
  if (tbc1!=tbc2){
     errorLaph("Inconsistent fermion time boundary conditions in QuarkActionInfo and GaugeConfigurationInfo",true);}
 
-     // load the gauge configuration onto host and device
+     // load the gauge configuration onto host and, for inverter actions, device
  StopWatch rolex; rolex.start();
  gaugeHandler->setData();
  XMLHandler gauge_xmlinfo;
  gaugeHandler->getXMLInfo(gauge_xmlinfo);
  printLaph("XML info for the gauge configuration:");
  printLaph(make_strf("%s\n",gauge_xmlinfo.output()));
- gaugeHandler->copyDataToDevice();
+ if (!qactionPtr->isNRQCD()){
+    gaugeHandler->copyDataToDevice();}
  rolex.stop();
  double grtime=rolex.getTimeInSeconds();
- printLaph("...gauge configuration loaded on host and device");
+ if (qactionPtr->isNRQCD()){
+    printLaph("...gauge configuration loaded on host for NRQCD reference evolution");}
+ else{
+    printLaph("...gauge configuration loaded on host and device");}
  printLaph(make_str(" time to load gauge configuration was ",grtime," seconds"));
 
      // load the clover term if needed
  double clovertime=0.0;
- if (quda_inv_param.dslash_type == QUDA_CLOVER_WILSON_DSLASH){
+ if ((!qactionPtr->isNRQCD())&&(quda_inv_param.dslash_type == QUDA_CLOVER_WILSON_DSLASH)){
     if (!QudaInfo::clover_on_device){
        rolex.reset(); rolex.start();
        loadCloverQuda(NULL, NULL, &quda_inv_param);  // allocates space for and compute clover field
@@ -621,7 +630,9 @@ void PerambulatorHandler::computePerambulators(bool extra_soln_check, bool print
     // set up any preconditioning in the inverter
  double precondtime=0.0;
  rolex.reset(); rolex.start();
- bool precond=setUpPreconditioning(quda_inv_param);
+ bool precond=false;
+ if (!qactionPtr->isNRQCD()){
+    precond=setUpPreconditioning(quda_inv_param);}
  rolex.stop();
  precondtime=rolex.getTimeInSeconds();
  if (precond){
@@ -642,8 +653,12 @@ void PerambulatorHandler::computePerambulators(bool extra_soln_check, bool print
     printLaph(" *");
     printLaph(" *************************************************************");
 
-    computePerambulators(it->src_time,it->src_lapheigvec_indices,evList,print_coeffs,extra_soln_check,
-                         report_gflops,srctime,invtime,evprojtime,writetime,perambComps.useMultiSrcInverter);
+    if (qactionPtr->isNRQCD()){
+       computePerambulatorsNRQCD(it->src_time,it->src_lapheigvec_indices,evList,print_coeffs,
+                                 srctime,invtime,evprojtime,writetime);}
+    else{
+       computePerambulators(it->src_time,it->src_lapheigvec_indices,evList,print_coeffs,extra_soln_check,
+                            report_gflops,srctime,invtime,evprojtime,writetime,perambComps.useMultiSrcInverter);}
     }
 
  totaltime.stop();
@@ -652,12 +667,15 @@ void PerambulatorHandler::computePerambulators(bool extra_soln_check, bool print
  printLaph(make_str("                       Total time = ",totaltime.getTimeInSeconds()," seconds"));
  printLaph(make_str(" Time to load gauge configuration = ",grtime," seconds"));
  printLaph(make_str("            LapH eigvec read time = ",evreadtime," seconds"));
- if (quda_inv_param.dslash_type == QUDA_CLOVER_WILSON_DSLASH){ 
+ if ((!qactionPtr->isNRQCD())&&(quda_inv_param.dslash_type == QUDA_CLOVER_WILSON_DSLASH)){ 
     printLaph(make_str("       Time to set up clover term = ",clovertime," seconds"));}
  printLaph(make_str("         Total source set up time = ",srctime," seconds"));
  if (precond){
     printLaph(make_str("     Inverter preconditioner time = ",precondtime," seconds"));}
- printLaph(make_str("           Total time in inverter = ",invtime," seconds"));
+ if (qactionPtr->isNRQCD()){
+    printLaph(make_str("     Total time in NRQCD evolution = ",invtime," seconds"));}
+ else{
+    printLaph(make_str("           Total time in inverter = ",invtime," seconds"));}
  printLaph(make_str("Projection onto LapH eigvecs time = ",evprojtime," seconds"));
  printLaph(make_str("          Total file writing time = ",writetime," seconds\n\n"));
 }
@@ -725,7 +743,16 @@ void PerambulatorHandler::computePerambulatorsMS(int src_time, const set<int>& s
  double writetime=0.0;
  double evprojtime=0.0;
  int ninv=src_evindices.size();
-
+// HDF5 Writer
+ std::unique_ptr<PerambulatorHDF5Writer> h5;
+if (isPrimaryRank()) {
+    const std::string h5name = fPtr->getFileStub() + ".h5";
+    h5.reset(new PerambulatorHDF5Writer(
+        h5name,
+        Textent, Nspin, nEigs
+    ));
+}
+/////////////
      // loop over source laph eigvec indices and source spin
 
  for (int srcspin=1;srcspin<=int(Nspin);++srcspin){
@@ -733,6 +760,11 @@ void PerambulatorHandler::computePerambulatorsMS(int src_time, const set<int>& s
      // get the file key and open file for writing
   FileKey fkey(src_time,srcspin);
   DHputPtr->open(fkey);
+  // HDF5 Writer
+   if (isPrimaryRank()) {
+      h5->create_src_block(src_time, srcspin);
+   }
+  /////////////
   int invcount=0;
   int iSinkBatch = 0;
  
@@ -834,6 +866,18 @@ void PerambulatorHandler::computePerambulatorsMS(int src_time, const set<int>& s
                    for (int iEv=0; iEv<nEigs; ++iEv) {
                       quark_sink[iEv] = soln_rescale*qudaRes(iSpin, t, iEv, iSink);}
                       DHputPtr->putData(RecordKey(iSpin+1,t,sinkBatchDoneInds[iSink]),quark_sink);
+		      // HDF5 Writer part
+                        if (isPrimaryRank()) {
+                           h5->write_record(
+                              src_time,
+                              srcspin,
+                              t,
+                              iSpin,
+                              sinkBatchDoneInds[iSink],
+                              quark_sink.data()
+                           );
+                        }
+		      ////////////////////		
                       if (print_coeffs){
                          printLaph(make_strf("srcev_index = %d, spin = %d, time = %d",sinkBatchDoneInds[iSink],iSpin+1,t));
                          for (int n=0;n<nEigs;n++){
@@ -893,6 +937,16 @@ void PerambulatorHandler::computePerambulatorsSS(int src_time, const set<int>& s
  double evprojtime=0.0;
  int ninv=src_evindices.size();
 
+// HDF5 Writer
+ std::unique_ptr<PerambulatorHDF5Writer> h5;
+if (isPrimaryRank()) {
+    const std::string h5name = fPtr->getFileStub() + ".h5";
+    h5.reset(new PerambulatorHDF5Writer(
+        h5name,
+        Textent, Nspin, nEigs
+    ));
+}
+////////////
      // loop over source laph eigvec indices and source spin
  
  for (int srcspin=1;srcspin<=int(Nspin);++srcspin){
@@ -900,6 +954,11 @@ void PerambulatorHandler::computePerambulatorsSS(int src_time, const set<int>& s
      // get the file key and open file for writing
   FileKey fkey(src_time,srcspin);
   DHputPtr->open(fkey);
+// HDF5 Writer
+   if (isPrimaryRank()) {
+      h5->create_src_block(src_time, srcspin);
+   }
+////////////
   int invcount=0;
 
   for (set<int>::const_iterator vt=src_evindices.begin();vt!=src_evindices.end();++vt,++invcount){
@@ -995,6 +1054,18 @@ void PerambulatorHandler::computePerambulatorsSS(int src_time, const set<int>& s
                 for (int iEv=0; iEv<nEigs; ++iEv) {
                    quark_sink[iEv] = soln_rescale*qudaRes(iSpin, t, iEv, iSink);}
                    DHputPtr->putData(RecordKey(iSpin+1,t,sinkBatchInds[iSink]),quark_sink);
+		   // HDF5 Writer
+                        if (isPrimaryRank()) {
+                           h5->write_record(
+                              src_time,
+                              srcspin,
+                              t,
+                              iSpin,
+                              sinkBatchInds[iSink],
+                              quark_sink.data()
+                           );
+                        }
+		   //////////
                    if (print_coeffs){
                       printLaph(make_strf("srcev_index = %d, spin = %d, time = %d",sinkBatchInds[iSink],iSpin+1,t));
                       for (int n=0;n<nEigs;n++){
@@ -1011,6 +1082,148 @@ void PerambulatorHandler::computePerambulatorsSS(int src_time, const set<int>& s
  inv_time+=invtime;
  makesrc_time+=srctime; 
  evproj_time+=evprojtime; 
+ write_time+=writetime;
+}
+
+
+// ***************************************************************************
+
+    //  NRQCD perambulators use initial-value evolution rather than a global
+    //  Dirac solve.  This reference path evolves on the CPU, then reuses the
+    //  existing QUDA LapH projection and file writers.
+
+void PerambulatorHandler::computePerambulatorsNRQCD(int src_time, const set<int>& src_evindices,
+                                                    const std::vector<void*>& evList, bool print_coeffs,
+                                                    double& makesrc_time, double& evol_time,
+                                                    double& evproj_time, double& write_time)
+{
+ StopWatch bulova; bulova.start();
+ printLaph("\nNRQCD perambulator computation for one source time,");
+ printLaph(" one set of source eigvec indices beginning");
+ printLaph(make_strf(" Source time = %d",src_time));
+
+ int Textent = uPtr->getTimeExtent();
+ int nEigs = qSmearPtr->getNumberOfLaplacianEigenvectors();
+ int minTime=0;
+ int maxTime=Textent-1;
+ uint nSinkLaphBatch=perambComps.nSinkLaphBatch;
+ uint nSinkQudaBatch=perambComps.nSinkQudaBatch;
+ uint nEigQudaBatch=perambComps.nEigQudaBatch;
+ double soln_rescale=qactionPtr->getSolutionRescaleFactor();
+
+ const vector<LattField>& gauge_field = gaugeHandler->getData();
+
+ int iSinkBatch = 0;
+ vector<int> sinkBatchInds(nSinkLaphBatch);
+ vector<LattField> sinkBatchData(nSinkLaphBatch,FieldSiteType::ColorSpinVector);
+ vector<LattField> srcBatchData(nSinkLaphBatch,FieldSiteType::ColorSpinVector);
+ vector<void*> sinkList(nSinkLaphBatch);
+ for (int iSink=0; iSink<int(nSinkLaphBatch); iSink++){
+    sinkList[iSink] = (void*)(sinkBatchData[iSink].getDataPtr());}
+ void** sinks_ptr=(void**)sinkList.data();
+ void** evs_ptr=(void**)evList.data();
+
+ bulova.stop();
+ double srctime=bulova.getTimeInSeconds();
+ double invtime=0.0;
+ double writetime=0.0;
+ double evprojtime=0.0;
+ int ninv=src_evindices.size();
+
+ std::unique_ptr<PerambulatorHDF5Writer> h5;
+ if (isPrimaryRank()) {
+    const std::string h5name = fPtr->getFileStub() + ".h5";
+    h5.reset(new PerambulatorHDF5Writer(h5name, Textent, Nspin, nEigs));
+ }
+
+ for (int srcspin=1;srcspin<=int(Nspin);++srcspin){
+  FileKey fkey(src_time,srcspin);
+  DHputPtr->open(fkey);
+  if (isPrimaryRank()) {
+     h5->create_src_block(src_time, srcspin);
+  }
+  int invcount=0;
+
+  for (set<int>::const_iterator vt=src_evindices.begin();vt!=src_evindices.end();++vt,++invcount){
+
+    int srcev_ind=*vt;
+    printLaph(make_strf("\nStarting NRQCD source number %d (with %d as last) with source spin %d",
+                        invcount,ninv-1,srcspin));
+    bool doneflag=true;
+    for (int sink_time=0;sink_time<Textent;++sink_time){
+    for (int sinkspin=1;sinkspin<=int(Nspin);++sinkspin){
+       if (!DHputPtr->queryData(RecordKey(sinkspin,sink_time,srcev_ind))){
+          doneflag=false; sinkspin=Nspin+1; sink_time=Textent;}}}
+
+    if ((!fPtr->isModeOverwrite())&&(doneflag)){
+       printLaph("warning: these NRQCD quark sinks already computed...");
+       printLaph("  skip re-computing since fileMode not overwrite");}
+    else{
+       bulova.reset();bulova.start();
+       make_source(srcBatchData[iSinkBatch],evList[srcev_ind],src_time,srcspin);
+       bulova.stop();
+       double addsrctime=bulova.getTimeInSeconds();
+       printLaph(make_str(" NRQCD source set up in Dirac-Pauli basis in ",addsrctime," seconds"));
+       srctime+=addsrctime;
+
+       sinkBatchInds[iSinkBatch] = srcev_ind;
+       iSinkBatch++;
+    }
+
+    if ((iSinkBatch == int(nSinkLaphBatch))||((invcount==(ninv-1))&&(iSinkBatch>0))) {
+
+       bulova.reset(); bulova.start();
+       int nSinks=iSinkBatch;
+       evolveNRQCDQudaMultiSrc(sinkBatchData,srcBatchData,nSinks,*qactionPtr,src_time,quda_inv_param);
+       bulova.stop();
+       double addevoltime=bulova.getTimeInSeconds();
+       invtime+=addevoltime;
+       printLaph(make_str(" NRQCD multi-source evolution time for ",nSinks," sources was ",addevoltime," seconds"));
+
+       bulova.reset(); bulova.start();
+       int nSinksBatch=std::min(nSinks,int(nSinkQudaBatch));
+
+       Array<dcmplx> qudaRes(Nspin, Textent, nEigs, nSinks);
+       __complex__ double* qudaResPtr = (__complex__ double*)(&qudaRes(0,0,0,0));
+
+       printLaph("projecting batch of NRQCD solutions onto LapH eigenvectors");
+       laphSinkProject(qudaResPtr, sinks_ptr, nSinks, nSinksBatch, evs_ptr, nEigs,
+                       nEigQudaBatch, &quda_inv_param, LayoutInfo::getRankLattExtents().data());
+
+       bulova.stop();
+       double addevprojtime=bulova.getTimeInSeconds();
+       printLaph(make_str(" this batch of projections onto Laph evs took ",addevprojtime," seconds"));
+       evprojtime+=addevprojtime;
+
+       bulova.reset(); bulova.start();
+       for (int iSink=0; iSink<nSinks; ++iSink) {
+          for (int t=minTime;t<=maxTime;t++){
+             for (int iSpin=0; iSpin<int(Nspin); ++iSpin) {
+                vector<dcmplx> quark_sink(nEigs);
+                for (int iEv=0; iEv<nEigs; ++iEv) {
+                   quark_sink[iEv] = soln_rescale*qudaRes(iSpin, t, iEv, iSink);}
+                DHputPtr->putData(RecordKey(iSpin+1,t,sinkBatchInds[iSink]),quark_sink);
+                if (isPrimaryRank() && h5) {
+                   h5->write_record(src_time, srcspin, t, iSpin,
+                                    sinkBatchInds[iSink], quark_sink.data());
+                }
+                if (print_coeffs){
+                   printLaph(make_strf("srcev_index = %d, spin = %d, time = %d",
+                                       sinkBatchInds[iSink],iSpin+1,t));
+                   for (int n=0;n<nEigs;n++){
+                      printLaph(make_strf("coef for eigenlevel %d = (%14.8f, %14.8f)",
+                                n,real(quark_sink[n]),imag(quark_sink[n])));}}}}}
+       bulova.stop();
+       double otime=bulova.getTimeInSeconds();
+       printLaph(make_str(" Output of this NRQCD batch to file took ",otime," seconds"));
+       writetime+=otime;
+
+       iSinkBatch = 0;}
+    DHputPtr->flush();}}
+
+ evol_time+=invtime;
+ makesrc_time+=srctime;
+ evproj_time+=evprojtime;
  write_time+=writetime;
 }
 

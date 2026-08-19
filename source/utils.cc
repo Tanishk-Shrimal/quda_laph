@@ -1,5 +1,5 @@
 #include "utils.h"
-#include "util_quda.h"
+#include "quda.h"
 #include "laph_stdio.h"
 #include "quda_info.h"
 #include <unistd.h>
@@ -8,7 +8,7 @@
 #include <mpi.h>
 #endif
 
-using namespace quda;
+// using namespace quda;
 using namespace std;
 
 namespace LaphEnv {

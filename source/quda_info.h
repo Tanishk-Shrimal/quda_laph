@@ -1,3 +1,4 @@
+#include "quda_compat.h"
 #ifndef QUDA_PARAMS_H
 #define QUDA_PARAMS_H
 
