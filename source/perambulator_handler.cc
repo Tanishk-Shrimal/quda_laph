@@ -591,14 +591,10 @@ void PerambulatorHandler::computePerambulators(bool extra_soln_check, bool print
  gaugeHandler->getXMLInfo(gauge_xmlinfo);
  printLaph("XML info for the gauge configuration:");
  printLaph(make_strf("%s\n",gauge_xmlinfo.output()));
- if (!qactionPtr->isNRQCD()){
-    gaugeHandler->copyDataToDevice();}
+ gaugeHandler->copyDataToDevice();
  rolex.stop();
  double grtime=rolex.getTimeInSeconds();
- if (qactionPtr->isNRQCD()){
-    printLaph("...gauge configuration loaded on host for NRQCD reference evolution");}
- else{
-    printLaph("...gauge configuration loaded on host and device");}
+ printLaph("...gauge configuration loaded on host and device");
  printLaph(make_str(" time to load gauge configuration was ",grtime," seconds"));
 
      // load the clover term if needed
@@ -1183,7 +1179,7 @@ void PerambulatorHandler::computePerambulatorsNRQCD(int src_time, const set<int>
        bulova.reset(); bulova.start();
        int nSinksBatch=std::min(nSinks,int(nSinkQudaBatch));
 
-       Array<dcmplx> qudaRes(Nspin, Textent, nEigs, nSinks);
+       Array<dcmplx> qudaRes(4, Textent, nEigs, nSinks);  // always 4 spins: laphSinkProject writes 4 spin components
        __complex__ double* qudaResPtr = (__complex__ double*)(&qudaRes(0,0,0,0));
 
        printLaph("projecting batch of NRQCD solutions onto LapH eigenvectors");
