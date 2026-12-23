@@ -344,6 +344,11 @@ const int Nc = FieldNcolor;  // = 3
                 Nt, Nz, Ny, Nx, Nc
             )
         );
+        // eigenvalues of -Laplacian, as printed above: QUDA's operator is normalised by 1/6
+        std::vector<double> evals(size_t(nTime)*nEigvecs);
+        for (size_t i = 0; i < evals.size(); ++i)
+            evals[i] = 6.0*real(laphEigvals[i]);
+        h5writer->write_eigenvalues(evals, nEigvecs);
     }
 
     // ---- Loop over eigenvectors ----
