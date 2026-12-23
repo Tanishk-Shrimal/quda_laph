@@ -632,6 +632,107 @@ bool QuarkSmearingHandler::loadLaphEigenvectors()
  if (theLaphEigvecs.size()>=nlevels) return true;  // already in HostGlobal
  if (smearedQuarkFileStub.empty()) return false;
 
+ if (!fileExists(smearedQuarkFileStub+"_level.0")){
+    string h5path;
+    if (fileExists(smearedQuarkFileStub+"_symcorr.h5"))
+       h5path = smearedQuarkFileStub+"_symcorr.h5";
+    else if (fileExists(smearedQuarkFileStub+".h5"))
+       h5path = smearedQuarkFileStub+".h5";
+    else if (fileExists(smearedQuarkFileStub))
+       h5path = smearedQuarkFileStub;
+    if (!h5path.empty()){
+       printLaph(make_str("Reading LapH eigenvectors from HDF5 file: ", h5path));
+       const std::vector<int>& Nloc  = LayoutInfo::getRankLattExtents();
+       const std::vector<int>& Npart = LayoutInfo::getCommNumPartitions();
+       const int Nx = Nloc[0] * Npart[0];
+       const int Ny = Nloc[1] * Npart[1];
+       const int Nz = Nloc[2] * Npart[2];
+       const int Nt = Nloc[3] * Npart[3];
+       const int Nc = FieldNcolor;
+       theLaphEigvecs.resize(nlevels);
+       for (uint k=0; k<nlevels; ++k)
+          theLaphEigvecs[k].reset(FieldSiteType::ColorVector);
+
+       hid_t h5f = H5Fopen(h5path.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT);
+       if (h5f < 0) {
+          printLaph("unable to open HDF5 eigenvector file");
+          return false;
+       }
+       hid_t ctype = H5Tcreate(H5T_COMPOUND, sizeof(std::complex<double>));
+       H5Tinsert(ctype, "r", 0, H5T_NATIVE_DOUBLE);
+       H5Tinsert(ctype, "i", sizeof(double), H5T_NATIVE_DOUBLE);
+
+       if (H5Lexists(h5f, "/eigenvectors/level_0", H5P_DEFAULT) > 0) {
+          std::vector<std::complex<double>> buf(size_t(Nt)*Nz*Ny*Nx*Nc);
+          std::vector<int> coord(4);
+          for (uint k=0; k<nlevels; ++k) {
+             std::string dname = "/eigenvectors/level_" + make_string(k);
+             hid_t dset = H5Dopen2(h5f, dname.c_str(), H5P_DEFAULT);
+             if (dset < 0) { H5Tclose(ctype); H5Fclose(h5f); return false; }
+             H5Dread(dset, ctype, H5S_ALL, H5S_ALL, H5P_DEFAULT, buf.data());
+             H5Dclose(dset);
+             size_t idx = 0;
+             for (int t=0; t<Nt; ++t)
+             for (int z=0; z<Nz; ++z)
+             for (int y=0; y<Ny; ++y)
+             for (int x=0; x<Nx; ++x) {
+                coord[0]=x; coord[1]=y; coord[2]=z; coord[3]=t;
+                int recv_rank, rank_site_idx;
+                LayoutInfo::getCommInfoFromLatticeCoords(coord, recv_rank, rank_site_idx);
+                if (recv_rank == LayoutInfo::getMyRank()) {
+                   std::complex<double>* dst = reinterpret_cast<std::complex<double>*>(theLaphEigvecs[k].getDataPtr()) + Nc * rank_site_idx;
+                   for (int c=0; c<Nc; ++c) dst[c] = buf[idx + c];
+                }
+                idx += Nc;
+             }
+          }
+       } else {
+          hid_t dset = H5Dopen2(h5f, "/eigenvectors", H5P_DEFAULT);
+          if (dset < 0) { H5Tclose(ctype); H5Fclose(h5f); return false; }
+          hid_t fspace = H5Dget_space(dset);
+          hsize_t dims[6] = {0,0,0,0,0,0};
+          H5Sget_simple_extent_dims(fspace, dims, nullptr);
+          const size_t nmodes_file = dims[5];
+          if (nmodes_file < nlevels) {
+             H5Sclose(fspace); H5Dclose(dset); H5Tclose(ctype); H5Fclose(h5f);
+             return false;
+          }
+          hsize_t mdims[5] = { static_cast<hsize_t>(Nz), static_cast<hsize_t>(Ny), static_cast<hsize_t>(Nx), static_cast<hsize_t>(Nc), static_cast<hsize_t>(nmodes_file) };
+          hid_t mspace = H5Screate_simple(5, mdims, nullptr);
+          std::vector<std::complex<double>> tbuf(size_t(Nz)*Ny*Nx*Nc*nmodes_file);
+          std::vector<int> coord(4);
+          for (int t=0; t<Nt; ++t) {
+             hsize_t start[6] = { static_cast<hsize_t>(t), 0, 0, 0, 0, 0 };
+             hsize_t count[6] = { 1, static_cast<hsize_t>(Nz), static_cast<hsize_t>(Ny), static_cast<hsize_t>(Nx), static_cast<hsize_t>(Nc), static_cast<hsize_t>(nmodes_file) };
+             H5Sselect_hyperslab(fspace, H5S_SELECT_SET, start, nullptr, count, nullptr);
+             H5Dread(dset, ctype, mspace, fspace, H5P_DEFAULT, tbuf.data());
+             for (int z=0; z<Nz; ++z)
+             for (int y=0; y<Ny; ++y)
+             for (int x=0; x<Nx; ++x) {
+                coord[0]=x; coord[1]=y; coord[2]=z; coord[3]=t;
+                int recv_rank, rank_site_idx;
+                LayoutInfo::getCommInfoFromLatticeCoords(coord, recv_rank, rank_site_idx);
+                if (recv_rank == LayoutInfo::getMyRank()) {
+                   const size_t base = ((size_t(z)*Ny + y)*Nx + x)*Nc*nmodes_file;
+                   for (uint k=0; k<nlevels; ++k) {
+                      std::complex<double>* dst = reinterpret_cast<std::complex<double>*>(theLaphEigvecs[k].getDataPtr()) + Nc * rank_site_idx;
+                      for (int c=0; c<Nc; ++c)
+                         dst[c] = tbuf[base + c*nmodes_file + k];
+                   }
+                }
+             }
+          }
+          H5Sclose(mspace);
+          H5Sclose(fspace);
+          H5Dclose(dset);
+       }
+       H5Tclose(ctype);
+       H5Fclose(h5f);
+       printLaph(make_strf("Successfully loaded %d LapH eigenvectors from HDF5", nlevels));
+       return true;
+    }
+ }
+
         // read from file(s)
  FileListInfo files(smearedQuarkFileStub+"_level",0,nlevels-1,false);
  try{ 

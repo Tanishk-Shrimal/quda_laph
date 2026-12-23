@@ -591,14 +591,10 @@ void PerambulatorHandler::computePerambulators(bool extra_soln_check, bool print
  gaugeHandler->getXMLInfo(gauge_xmlinfo);
  printLaph("XML info for the gauge configuration:");
  printLaph(make_strf("%s\n",gauge_xmlinfo.output()));
- if (!qactionPtr->isNRQCD()){
-    gaugeHandler->copyDataToDevice();}
+ gaugeHandler->copyDataToDevice();
  rolex.stop();
  double grtime=rolex.getTimeInSeconds();
- if (qactionPtr->isNRQCD()){
-    printLaph("...gauge configuration loaded on host for NRQCD reference evolution");}
- else{
-    printLaph("...gauge configuration loaded on host and device");}
+ printLaph("...gauge configuration loaded on host and device");
  printLaph(make_str(" time to load gauge configuration was ",grtime," seconds"));
 
      // load the clover term if needed
@@ -744,6 +740,7 @@ void PerambulatorHandler::computePerambulatorsMS(int src_time, const set<int>& s
  double evprojtime=0.0;
  int ninv=src_evindices.size();
 // HDF5 Writer
+ const bool hdf5_only = (std::getenv("QUDA_LAPH_HDF5_ONLY") != nullptr);
  std::unique_ptr<PerambulatorHDF5Writer> h5;
 if (isPrimaryRank()) {
     const std::string h5name = fPtr->getFileStub() + ".h5";
@@ -759,7 +756,7 @@ if (isPrimaryRank()) {
 
      // get the file key and open file for writing
   FileKey fkey(src_time,srcspin);
-  DHputPtr->open(fkey);
+  if (!hdf5_only) DHputPtr->open(fkey);
   // HDF5 Writer
    if (isPrimaryRank()) {
       h5->create_src_block(src_time, srcspin);
@@ -773,11 +770,12 @@ if (isPrimaryRank()) {
 
     int srcev_ind=*vt;
     printLaph(make_strf("\nStarting source number %d (with %d as last) with source spin %d",invcount,ninv-1,srcspin));
-    bool doneflag=true;
-    for (int sink_time=0;sink_time<Textent;++sink_time){
-    for (int sinkspin=1;sinkspin<=int(Nspin);++sinkspin){
-       if (!DHputPtr->queryData(RecordKey(sinkspin,sink_time,srcev_ind))){
-          doneflag=false; sinkspin=Nspin+1; sink_time=Textent;}}}
+    bool doneflag = (!hdf5_only);
+    if (!hdf5_only){
+       for (int sink_time=0;sink_time<Textent;++sink_time){
+       for (int sinkspin=1;sinkspin<=int(Nspin);++sinkspin){
+          if (!DHputPtr->queryData(RecordKey(sinkspin,sink_time,srcev_ind))){
+             doneflag=false; sinkspin=Nspin+1; sink_time=Textent;}}}}
 
     if ((!fPtr->isModeOverwrite())&&(doneflag)){
        printLaph("warning: these quark sinks already computed...");
@@ -865,7 +863,7 @@ if (isPrimaryRank()) {
                    vector<dcmplx> quark_sink(nEigs);
                    for (int iEv=0; iEv<nEigs; ++iEv) {
                       quark_sink[iEv] = soln_rescale*qudaRes(iSpin, t, iEv, iSink);}
-                      DHputPtr->putData(RecordKey(iSpin+1,t,sinkBatchDoneInds[iSink]),quark_sink);
+                      if (!hdf5_only) DHputPtr->putData(RecordKey(iSpin+1,t,sinkBatchDoneInds[iSink]),quark_sink);
 		      // HDF5 Writer part
                         if (isPrimaryRank()) {
                            h5->write_record(
@@ -888,7 +886,7 @@ if (isPrimaryRank()) {
           printLaph(make_str(" Output of this batch to file took ",otime," seconds"));
           writetime+=otime;}}  // 	batch end
 
-    DHputPtr->flush();}}   // src_ind, src_spin loop end
+    if (!hdf5_only) DHputPtr->flush();}}   // src_ind, src_spin loop end
 
  inv_time+=invtime;
  makesrc_time+=srctime; 
@@ -938,6 +936,7 @@ void PerambulatorHandler::computePerambulatorsSS(int src_time, const set<int>& s
  int ninv=src_evindices.size();
 
 // HDF5 Writer
+ const bool hdf5_only = (std::getenv("QUDA_LAPH_HDF5_ONLY") != nullptr);
  std::unique_ptr<PerambulatorHDF5Writer> h5;
 if (isPrimaryRank()) {
     const std::string h5name = fPtr->getFileStub() + ".h5";
@@ -953,7 +952,7 @@ if (isPrimaryRank()) {
 
      // get the file key and open file for writing
   FileKey fkey(src_time,srcspin);
-  DHputPtr->open(fkey);
+  if (!hdf5_only) DHputPtr->open(fkey);
 // HDF5 Writer
    if (isPrimaryRank()) {
       h5->create_src_block(src_time, srcspin);
@@ -965,11 +964,12 @@ if (isPrimaryRank()) {
 
     int srcev_ind=*vt;
     printLaph(make_strf("\nStarting inversion number %d (with %d as last) with source spin %d",invcount,ninv-1,srcspin));
-    bool doneflag=true;
-    for (int sink_time=0;sink_time<Textent;++sink_time){
-    for (int sinkspin=1;sinkspin<=int(Nspin);++sinkspin){
-       if (!DHputPtr->queryData(RecordKey(sinkspin,sink_time,srcev_ind))){
-          doneflag=false; sinkspin=Nspin+1; sink_time=Textent;}}}
+    bool doneflag = (!hdf5_only);
+    if (!hdf5_only){
+       for (int sink_time=0;sink_time<Textent;++sink_time){
+       for (int sinkspin=1;sinkspin<=int(Nspin);++sinkspin){
+          if (!DHputPtr->queryData(RecordKey(sinkspin,sink_time,srcev_ind))){
+             doneflag=false; sinkspin=Nspin+1; sink_time=Textent;}}}}
 
     if ((!fPtr->isModeOverwrite())&&(doneflag)){
        printLaph("warning: these quark sinks already computed...");
@@ -1053,7 +1053,7 @@ if (isPrimaryRank()) {
                 vector<dcmplx> quark_sink(nEigs);
                 for (int iEv=0; iEv<nEigs; ++iEv) {
                    quark_sink[iEv] = soln_rescale*qudaRes(iSpin, t, iEv, iSink);}
-                   DHputPtr->putData(RecordKey(iSpin+1,t,sinkBatchInds[iSink]),quark_sink);
+                   if (!hdf5_only) DHputPtr->putData(RecordKey(iSpin+1,t,sinkBatchInds[iSink]),quark_sink);
 		   // HDF5 Writer
                         if (isPrimaryRank()) {
                            h5->write_record(
@@ -1077,7 +1077,7 @@ if (isPrimaryRank()) {
        writetime+=otime;
 
        iSinkBatch = 0;}    // batch end
-    DHputPtr->flush();}}   // src_ind, src_spin loop end
+    if (!hdf5_only) DHputPtr->flush();}}   // src_ind, src_spin loop end
 
  inv_time+=invtime;
  makesrc_time+=srctime; 
@@ -1183,7 +1183,7 @@ void PerambulatorHandler::computePerambulatorsNRQCD(int src_time, const set<int>
        bulova.reset(); bulova.start();
        int nSinksBatch=std::min(nSinks,int(nSinkQudaBatch));
 
-       Array<dcmplx> qudaRes(Nspin, Textent, nEigs, nSinks);
+       Array<dcmplx> qudaRes(4, Textent, nEigs, nSinks);  // always 4 spins: laphSinkProject writes 4 spin components
        __complex__ double* qudaResPtr = (__complex__ double*)(&qudaRes(0,0,0,0));
 
        printLaph("projecting batch of NRQCD solutions onto LapH eigenvectors");
